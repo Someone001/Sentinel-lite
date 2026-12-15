@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SENTINELLITE // LIVE NETWORK CONSOLE</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- FAINT MATRIX RAIN BACKGROUND LAYER (<6% opacity, 20fps) -->
+  <canvas id="bg-rain" class="bg-rain"></canvas>
+  <!-- RED ALERT SCREEN-EDGE FLASH OVERLAY -->
+  <div id="alert-flash" class="alert-flash"></div>
+
+  <!-- 3-SECOND TERMINAL BOOT OVERLAY -->
+  <div id="boot-overlay" class="boot-overlay">
+    <div class="boot-box">
+      <div class="boot-title">SENTINELLITE // KERNEL TELEMETRY INIT</div>
+      <pre id="boot-lines" class="boot-lines"></pre>
+      <span class="cursor-blink">_</span>
+    </div>
+  </div>
+
+  <div class="console-shell">
+    <!-- TOP OPERATIONS BAR -->
+    <header class="topbar bracket-box">
+      <div class="topbar-left">
+        <span class="brand">SENTINELLITE<span class="cursor-blink">_</span></span>
+        <span class="sep">|</span>
+        <span class="meta-item">IFACE: <strong id="iface-name">--</strong></span>
+        <span class="sep">|</span>
+        <span class="status-wrap">
+          <span id="status-dot" class="status-dot connecting"></span>
+          <span id="status-text">CONNECTING</span>
+        </span>
+        <span class="sep">|</span>
+        <span class="meta-item">THREAT INTEL: <strong id="threat-intel-line">--</strong></span>
+        <span id="lite-badge" class="lite-badge hidden">LITE MODE</span>
+      </div>
+
+      <div class="topbar-metrics">
+        <div class="metric">
+          <span class="metric-label">PKTS/SEC</span>
+          <span id="stat-pps" class="metric-value">0</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">TOTAL PKTS</span>
+          <span id="stat-total" class="metric-value">0</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">PACKETS RECEIVED VIA SOCKET</span>
+          <span id="stat-socket-rx" class="metric-value">0</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">OPEN ALERTS</span>
+          <span id="stat-alerts" class="metric-value">0</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">DEVICES</span>
+          <span id="stat-devices" class="metric-value" style="font-size:11px;">0 discovered, 0 active</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">UPTIME</span>
+          <span id="stat-uptime" class="metric-value">00:00:00</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="sound-toggle" class="btn-term" type="button">SOUND: OFF</button>
+        <button id="history-btn" class="btn-term" type="button">ALERT HISTORY</button>
+        <a id="export-btn" class="btn-term" href="/api/export">EXPORT CSV</a>
+        <a id="report-btn" class="btn-term" href="/api/report">SECURITY REPORT</a>
+      </div>
+    </header>
+
+    <!-- NON-ADMIN WARNING BANNER -->
+    <div id="admin-banner" class="error-banner hidden" style="border-color:#ffb000;color:#ffb000;background:#140e00;">
+      <span>RUNNING WITHOUT ADMINISTRATOR — some system process names may be hidden in App Activity. Restart as Administrator for full process visibility.</span>
+    </div>
+
+    <!-- STICKY HIGH/CRITICAL UNACKNOWLEDGED ALERT BANNER -->
+    <div id="sticky-critical-banner" class="sticky-critical hidden">
+      <div class="sticky-left">
+        <span class="unacked-dot"></span>
+        <span id="sticky-critical-text">CRITICAL/HIGH ALERT ACTIVE</span>
+      </div>
+      <div class="filter-group">
+        <button id="sticky-ack-all" class="btn-mini" type="button">ACKNOWLEDGE ALL</button>
+      </div>
+    </div>
+
+    <!-- THREAT STATUS & HEALTH SCORE BANNER -->
+    <section class="threat-banner bracket-box">
+      <div class="threat-left">
+        <span class="threat-caption">THREAT STATUS</span>
+        <span id="threat-status" class="threat-level secure">SECURE</span>
+        <span id="threat-summary" class="threat-summary">Initializing live packet inspection...</span>
+      </div>
+
+      <div class="health-right">
+        <div class="health-gauge-wrap">
+          <canvas id="health-gauge" width="44" height="44"></canvas>
+          <span id="health-score-num" class="health-score-num">100</span>
+        </div>
+        <div class="health-meta">
+          <span class="health-title">NETWORK HEALTH SCORE</span>
+          <span id="health-reasons" class="health-reasons">No active threats or anomalies detected</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ERROR BANNER (ADMIN / NPCAP / 10S NO PACKETS) -->
+    <div id="error-banner" class="error-banner hidden">
+      <span class="err-tag">[CAPTURE HALTED]</span>
+      <span id="error-text"></span>
+    </div>
+
+    <!-- MAIN 3-COLUMN WORKSPACE -->
+    <main class="main-grid">
+      <!-- LEFT: DEVICE LIST + LIVE PACKET STREAM + APP ACTIVITY -->
+      <div class="side-stack">
+        <section class="panel device-selector-panel bracket-box">
+          <div class="panel-header">
+            <span>DEVICE LIST<span class="cursor-blink">_</span></span>
+            <span id="selector-count-tag" class="panel-tag">0 DEVICES</span>
+          </div>
+          <div id="device-selector-list" class="device-selector-list">
+            <div class="empty-state">DISCOVERING LAN DEVICES...</div>
+          </div>
+        </section>
+
+        <section class="panel packet-panel bracket-box">
+          <div class="panel-header">
+            <span>LIVE PACKET STREAM<span class="cursor-blink">_</span></span>
+            <span id="packet-count-tag" class="panel-tag">LAST 200</span>
+          </div>
+          <div id="packet-filter-bar" class="packet-filter-bar hidden">
+            <span>VIEWING: <strong id="packet-filter-name">--</strong></span>
+            <button id="packet-filter-back" class="btn-mini" type="button">back to all traffic</button>
+          </div>
+          <div class="packet-columns">
+            <span>TIME</span>
+            <span>PROTO</span>
+            <span>SOURCE</span>
+            <span>DESTINATION</span>
+            <span class="align-right">BYTES</span>
+          </div>
+          <div id="packet-log" class="packet-log"></div>
+        </section>
+
+        <section class="panel apps-panel bracket-box">
+          <div class="panel-header">
+            <span>APP ACTIVITY (LOCAL)</span>
+            <span id="apps-count-tag" class="panel-tag">0 APPS</span>
+          </div>
+          <div id="app-list" class="app-list">
+            <div class="empty-state">POLLING ACTIVE CONNECTIONS...</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- CENTER: LIVE NETWORK MAP CANVAS -->
+      <section class="panel map-panel bracket-box">
+        <div class="panel-header">
+          <span>LIVE NETWORK MAP<span class="cursor-blink">_</span></span>
+          <div class="map-legend">
+            <div class="filter-group" style="margin-right:6px;">
+              <button id="view-all-btn" class="btn-mini active" type="button">ALL DEVICES</button>
+              <button id="view-selected-btn" class="btn-mini" type="button">SELECTED DEVICE</button>
+            </div>
+            <span class="leg-item"><i class="swatch https"></i>HTTPS</span>
+            <span class="leg-item"><i class="swatch http"></i>HTTP</span>
+            <span class="leg-item"><i class="swatch dns"></i>DNS</span>
+            <span class="leg-item"><i class="swatch arp"></i>ARP</span>
+            <span class="leg-item"><i class="swatch icmp"></i>ICMP</span>
+            <span class="leg-item"><i class="swatch alert"></i>ALERT</span>
+            <button id="highlight-toggle-btn" class="btn-mini active" type="button">HIGHLIGHT: ALERTS ONLY</button>
+            <button id="reset-zoom-btn" class="btn-mini hidden" type="button">RESET ZOOM</button>
+          </div>
+        </div>
+        <div id="device-summary-bar" class="device-summary-bar hidden"></div>
+        <div class="map-canvas-wrap">
+          <canvas id="network-map"></canvas>
+
+          <!-- HOVER TOOLTIP -->
+          <div id="node-tooltip" class="node-tooltip hidden"></div>
+
+          <!-- NODE INSPECTOR SIDE DRAWER -->
+          <aside id="node-inspector" class="node-inspector hidden">
+            <div class="inspector-head">
+              <span id="insp-title">NODE INSPECTOR</span>
+              <button id="insp-close" class="btn-mini" type="button">[X]</button>
+            </div>
+            <div id="insp-body" class="inspector-body"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- RIGHT: INTRUSION ALERTS + TOP TALKERS + BLOCKED IPS -->
+      <div class="side-stack">
+        <section class="panel alert-panel bracket-box">
+          <div class="panel-header">
+            <span>
+              INTRUSION ALERTS<span class="cursor-blink">_</span>
+              <span id="unacked-badge" class="unacked-badge hidden">0</span>
+            </span>
+            <div class="filter-group">
+              <button id="ack-all-btn" class="btn-mini" type="button">ACK ALL</button>
+              <button id="filter-open" class="btn-mini active" type="button">OPEN</button>
+              <button id="filter-all" class="btn-mini" type="button">ALL</button>
+            </div>
+          </div>
+          <div id="alert-feed" class="alert-feed">
+            <div class="empty-state">NO ALERTS RECORDED. MONITORING LIVE TRAFFIC...</div>
+          </div>
+        </section>
+
+        <section class="panel talkers-panel bracket-box">
+          <div class="panel-header">
+            <span>TOP TALKERS (60S)</span>
+            <span class="panel-tag">BANDWIDTH</span>
+          </div>
+          <div id="top-talkers" class="talkers-list">
+            <div class="empty-state">MEASURING 60S BANDWIDTH...</div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- BOTTOM TELEMETRY STRIP -->
+    <section class="bottom-strip">
+      <div class="panel chart-panel bracket-box">
+        <div class="panel-header">
+          <span>TRAFFIC RATE (PKTS/SEC)</span>
+          <span id="chart-readout" class="panel-tag">0 PPS // 0 KB/S</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="pps-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel proto-panel bracket-box">
+        <div class="panel-header">
+          <span>PROTOCOL BREAKDOWN</span>
+          <span id="proto-total-tag" class="panel-tag">0 PKTS</span>
+        </div>
+        <div id="proto-bars" class="proto-bars"></div>
+      </div>
+
+      <div class="panel devices-panel bracket-box">
+        <div class="panel-header">
+          <span>DISCOVERED DEVICES</span>
+          <div class="filter-group">
+            <span id="device-count-tag" class="panel-tag">0 NODES</span>
+            <button id="device-show-all" class="btn-mini" type="button">SHOW ALL</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="device-table">
+            <thead>
+              <tr>
+                <th>IP</th>
+                <th>MAC</th>
+                <th>VENDOR</th>
+                <th>HOSTNAME</th>
+                <th>FIRST</th>
+                <th>LAST</th>
+                <th>IN / OUT</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody id="device-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ALERT HISTORY DRAWER / MODAL -->
+  <div id="history-modal" class="modal-backdrop hidden">
+    <div class="modal-box history-box bracket-box">
+      <div class="panel-header">
+        <span>ALERT HISTORY (SQLITE PERSISTENT)</span>
+        <button id="history-close-btn" class="btn-mini" type="button">[X]</button>
+      </div>
+      <div class="history-filters">
+        <select id="hist-sev" class="input-term">
+          <option value="">ALL SEVERITIES</option>
+          <option value="CRITICAL">CRITICAL</option>
+          <option value="HIGH">HIGH</option>
+          <option value="MEDIUM">MEDIUM</option>
+          <option value="LOW">LOW</option>
+        </select>
+        <select id="hist-type" class="input-term">
+          <option value="">ALL TYPES</option>
+          <option value="PORT_SCAN">PORT_SCAN</option>
+          <option value="INBOUND_SCAN">INBOUND_SCAN</option>
+          <option value="ARP_SPOOF">ARP_SPOOF</option>
+          <option value="CLEARTEXT_CREDENTIALS">CLEARTEXT_CREDENTIALS</option>
+          <option value="MALICIOUS_DNS">MALICIOUS_DNS</option>
+          <option value="THREAT_INTEL_IP">THREAT_INTEL_IP</option>
+          <option value="BEACONING">BEACONING</option>
+          <option value="DNS_TUNNELING">DNS_TUNNELING</option>
+          <option value="TRAFFIC_SPIKE">TRAFFIC_SPIKE</option>
+        </select>
+        <select id="hist-status" class="input-term">
+          <option value="">ALL STATUSES</option>
+          <option value="open">OPEN</option>
+          <option value="acknowledged">ACKNOWLEDGED</option>
+          <option value="resolved">RESOLVED</option>
+        </select>
+        <input id="hist-search" class="input-term" type="text" placeholder="SEARCH IP, TYPE, MITRE, NOTES...">
+        <button id="hist-ack-all" class="btn-mini" type="button">ACKNOWLEDGE ALL</button>
+      </div>
+      <div id="history-table-wrap" class="history-table-wrap"></div>
+    </div>
+  </div>
+
+  <script src="/static/socket.io.min.js"></script>
+  <script src="/static/map.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
